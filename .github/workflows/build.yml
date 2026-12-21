@@ -1,0 +1,73 @@
+name: Build APK
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Kodu al
+        uses: actions/checkout@v4
+
+      - name: Java 17 kur
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Android lisanslarini kabul et
+        run: |
+          mkdir -p "$ANDROID_HOME/licenses" || true
+          echo -e "\n24333f8a63b6825ea9c5514f83c2829b004d1fee" > "$ANDROID_HOME/licenses/android-sdk-license" || true
+          echo -e "\n84831b9409646a918e30573bab4c9c91346d8abd" > "$ANDROID_HOME/licenses/android-sdk-preview-license" || true
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - name: Dosyalari kontrol et
+        shell: bash
+        run: |
+          echo "=== Repodaki dosyalar ==="
+          find . -type f -not -path "./.git/*" | sort
+          echo "========================="
+          MISSING=0
+          for f in settings.gradle.kts build.gradle.kts gradle.properties \
+            app/build.gradle.kts \
+            app/src/main/AndroidManifest.xml \
+            app/src/main/res/layout/activity_main.xml \
+            app/src/main/java/com/camerax/pro/MainActivity.kt \
+            app/src/main/java/com/camerax/pro/LandmarkEngine.kt \
+            app/src/main/java/com/camerax/pro/OverlayView.kt; do
+            if [ ! -f "$f" ]; then
+              echo "EKSIK DOSYA: $f"
+              MISSING=1
+            fi
+          done
+          if [ "$MISSING" = "1" ]; then
+            echo "Yukaridaki EKSIK dosyalari olustur, sonra tekrar calistir."
+            exit 1
+          fi
+          echo "Tum dosyalar tamam."
+
+      - name: MediaPipe modellerini indir (APK icine gomulur)
+        run: |
+          mkdir -p app/src/main/assets
+          BASE=https://storage.googleapis.com/mediapipe-models
+          curl -fL --retry 3 -o app/src/main/assets/pose_landmarker_full.task $BASE/pose_landmarker/pose_landmarker_full/float16/latest/pose_landmarker_full.task
+          curl -fL --retry 3 -o app/src/main/assets/face_landmarker.task $BASE/face_landmarker/face_landmarker/float16/latest/face_landmarker.task
+          curl -fL --retry 3 -o app/src/main/assets/hand_landmarker.task $BASE/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task
+          ls -lh app/src/main/assets
+
+      - name: Gradle kur
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+
+      - name: APK derle
+        run: gradle assembleDebug --console=plain
+
+      - name: APK yukle
+        uses: actions/upload-artifact@v4
+        with:
+          name: CamCam-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
