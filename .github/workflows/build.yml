@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   build:
-    name: CamCam APK Build
+    name: CamCam Pro APK
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
@@ -27,50 +27,115 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Android SDK kur ve hazirla
+      - name: Android SDK hazirla
         shell: bash
         run: |
           set -e
 
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
 
-          echo "Android SDK: $SDK_ROOT"
-
-          if [ ! -d "$SDK_ROOT" ]; then
-            echo "Android SDK klasoru bulunamadi!"
-            exit 1
+          if [ ! -f "$SDKMANAGER" ]; then
+            SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | head -n 1)
           fi
 
-          SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" \
-            -type f -name sdkmanager 2>/dev/null | head -n 1)
-
-          if [ -z "$SDKMANAGER" ]; then
+          if [ -z "$SDKMANAGER" ] || [ ! -f "$SDKMANAGER" ]; then
             echo "SDK Manager bulunamadi!"
             exit 1
           fi
 
-          echo "SDK Manager bulundu: $SDKMANAGER"
+          echo "SDK: $SDK_ROOT"
 
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
 
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses || true
+          yes | bash "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses || true
 
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
+          bash "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
             "platform-tools" \
             "platforms;android-34" \
-            "platforms;android-35" \
-            "build-tools;34.0.0" \
-            "build-tools;35.0.0"
+            "build-tools;34.0.0"
 
           echo "Android SDK hazir!"
 
-      - name: Proje dosyalarini kontrol et
+      - name: Android projesini bul
         shell: bash
         run: |
           set -e
 
-          find . -type f -not -path "./.git/*" | sort
+          PROJECT_DIR="$GITHUB_WORKSPACE/.github/workflows"
+          APP_DIR="$PROJECT_DIR/app"
+
+          echo "Proje klasoru: $PROJECT_DIR"
+
+          if [ ! -f "$PROJECT_DIR/settings.gradle.kts" ]; then
+            echo "settings.gradle.kts bulunamadi!"
+            exit 1
+          fi
+
+          if [ ! -f "$PROJECT_DIR/build.gradle.kts" ]; then
+            echo "Ana build.gradle.kts bulunamadi!"
+            exit 1
+          fi
+
+          if [ ! -f "$APP_DIR/build.gradle.kts" ]; then
+            echo "app/build.gradle.kts bulunamadi!"
+            exit 1
+          fi
+
+          echo "Android projesi bulundu!"
+
+      - name: Yanlis klasorleri otomatik duzelt
+        shell: bash
+        run: |
+          set -e
+
+          PROJECT_DIR="$GITHUB_WORKSPACE/.github/workflows"
+          APP_DIR="$PROJECT_DIR/app"
+
+          copy_file() {
+            NAME="$1"
+            DEST="$2"
+
+            SOURCE=$(find "$APP_DIR" -type f -name "$NAME" -print -quit)
+
+            if [ -z "$SOURCE" ]; then
+              echo "DOSYA BULUNAMADI: $NAME"
+              exit 1
+            fi
+
+            mkdir -p "$(dirname "$DEST")"
+
+            if [ "$SOURCE" != "$DEST" ]; then
+              cp "$SOURCE" "$DEST"
+            fi
+
+            echo "Hazir: $DEST"
+          }
+
+          copy_file "AndroidManifest.xml" \
+            "$APP_DIR/src/main/AndroidManifest.xml"
+
+          copy_file "activity_main.xml" \
+            "$APP_DIR/src/main/res/layout/activity_main.xml"
+
+          copy_file "MainActivity.kt" \
+            "$APP_DIR/src/main/java/com/camerax/pro/MainActivity.kt"
+
+          copy_file "LandmarkEngine.kt" \
+            "$APP_DIR/src/main/java/com/camerax/pro/LandmarkEngine.kt"
+
+          copy_file "OverlayView.kt" \
+            "$APP_DIR/src/main/java/com/camerax/pro/OverlayView.kt"
+
+          echo "Tum kaynak dosyalari dogru yerlere kopyalandi!"
+
+      - name: Proje dosyalarini dogrula
+        shell: bash
+        run: |
+          set -e
+
+          cd "$GITHUB_WORKSPACE/.github/workflows"
 
           FILES=(
             settings.gradle.kts
@@ -85,65 +150,71 @@ jobs:
           )
 
           for FILE in "${FILES[@]}"; do
-            if [ ! -f "$FILE" ]; then
-              echo "EKSIK DOSYA: $FILE"
+            if [ ! -s "$FILE" ]; then
+              echo "EKSIK VEYA BOS DOSYA: $FILE"
               exit 1
             fi
+            echo "OK: $FILE"
           done
 
-          echo "Tum proje dosyalari mevcut!"
+          echo "Butun Android dosyalari hazir!"
 
       - name: MediaPipe modellerini indir
         shell: bash
         run: |
           set -e
 
-          mkdir -p app/src/main/assets
+          ASSETS="$GITHUB_WORKSPACE/.github/workflows/app/src/main/assets"
+
+          mkdir -p "$ASSETS"
 
           BASE="https://storage.googleapis.com/mediapipe-models"
 
           curl -fL --retry 3 \
-            -o app/src/main/assets/pose_landmarker_full.task \
+            -o "$ASSETS/pose_landmarker_full.task" \
             "$BASE/pose_landmarker/pose_landmarker_full/float16/latest/pose_landmarker_full.task"
 
           curl -fL --retry 3 \
-            -o app/src/main/assets/face_landmarker.task \
+            -o "$ASSETS/face_landmarker.task" \
             "$BASE/face_landmarker/face_landmarker/float16/latest/face_landmarker.task"
 
           curl -fL --retry 3 \
-            -o app/src/main/assets/hand_landmarker.task \
+            -o "$ASSETS/hand_landmarker.task" \
             "$BASE/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task"
 
-          ls -lh app/src/main/assets
+          ls -lh "$ASSETS"
 
-      - name: Gradle kur
+      - name: Gradle 8.9 kur
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: APK derle
+      - name: CamCam APK derle
+        shell: bash
+        working-directory: .github/workflows
         run: |
-          gradle assembleDebug \
+          gradle :app:assembleDebug \
             --no-daemon \
             --stacktrace \
             --console=plain
 
-      - name: APK kontrol
+      - name: APK kontrol et
+        shell: bash
         run: |
-          APK="app/build/outputs/apk/debug/app-debug.apk"
+          APK=".github/workflows/app/build/outputs/apk/debug/app-debug.apk"
 
           if [ ! -s "$APK" ]; then
-            echo "APK bulunamadi!"
+            echo "APK olusturulamadi!"
             exit 1
           fi
 
           echo "APK BASARIYLA OLUSTURULDU!"
           ls -lh "$APK"
 
-      - name: APK indirilebilir yap
+      - name: APK yukle
         uses: actions/upload-artifact@v4
         with:
-          name: CamCam-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: CamCam-Pro-APK
+          path: .github/workflows/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 7
