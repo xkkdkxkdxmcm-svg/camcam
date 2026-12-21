@@ -27,7 +27,7 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Android SDK bul ve kur
+      - name: Android SDK kur ve hazirla
         shell: bash
         run: |
           set -e
@@ -41,19 +41,20 @@ jobs:
             exit 1
           fi
 
-          SDKMANAGER=$(find "$SDK_ROOT" -type f -name sdkmanager | head -n 1)
+          SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" \
+            -type f -name sdkmanager 2>/dev/null | head -n 1)
 
           if [ -z "$SDKMANAGER" ]; then
-            echo "sdkmanager bulunamadi!"
-            find "$SDK_ROOT" -maxdepth 5 -type d
+            echo "SDK Manager bulunamadi!"
             exit 1
           fi
 
-          echo "SDK Manager: $SDKMANAGER"
+          echo "SDK Manager bulundu: $SDKMANAGER"
 
-          chmod +x "$SDKMANAGER"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
 
-          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses || true
 
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
             "platform-tools" \
@@ -62,13 +63,13 @@ jobs:
             "build-tools;34.0.0" \
             "build-tools;35.0.0"
 
-          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "Android SDK hazir!"
 
       - name: Proje dosyalarini kontrol et
         shell: bash
         run: |
-          echo "=== PROJE DOSYALARI ==="
+          set -e
+
           find . -type f -not -path "./.git/*" | sort
 
           FILES=(
@@ -90,7 +91,7 @@ jobs:
             fi
           done
 
-          echo "Tum dosyalar mevcut."
+          echo "Tum proje dosyalari mevcut!"
 
       - name: MediaPipe modellerini indir
         shell: bash
@@ -115,25 +116,31 @@ jobs:
 
           ls -lh app/src/main/assets
 
-      - name: Gradle 8.9 kur
+      - name: Gradle kur
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
       - name: APK derle
-        shell: bash
         run: |
           gradle assembleDebug \
             --no-daemon \
             --stacktrace \
             --console=plain
 
-      - name: APK kontrol et
+      - name: APK kontrol
         run: |
-          test -s app/build/outputs/apk/debug/app-debug.apk
-          ls -lh app/build/outputs/apk/debug/app-debug.apk
+          APK="app/build/outputs/apk/debug/app-debug.apk"
 
-      - name: APK yukle
+          if [ ! -s "$APK" ]; then
+            echo "APK bulunamadi!"
+            exit 1
+          fi
+
+          echo "APK BASARIYLA OLUSTURULDU!"
+          ls -lh "$APK"
+
+      - name: APK indirilebilir yap
         uses: actions/upload-artifact@v4
         with:
           name: CamCam-APK
